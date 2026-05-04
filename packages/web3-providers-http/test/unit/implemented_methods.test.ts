@@ -63,5 +63,29 @@ describe('HttpProvider - implemented methods', () => {
 
 			await expect(httpProvider.request(jsonRpcPayload)).rejects.toThrow(ResponseError);
 		});
+
+		it('should abort request when timeout expires', async () => {
+			jest.useFakeTimers();
+			try {
+				const timedProvider = new HttpProvider('http://localhost:8545', { timeout: 1 });
+				fetchMock.mockImplementationOnce(async (_url, init?: RequestInit) => {
+					const signal = init?.signal;
+
+					return new Promise<Response>((_resolve, reject) => {
+						signal?.addEventListener('abort', () => {
+							reject(new Error('aborted'));
+						});
+					});
+				});
+
+				const request = timedProvider.request(jsonRpcPayload);
+
+				jest.advanceTimersByTime(1);
+
+				await expect(request).rejects.toThrow('aborted');
+			} finally {
+				jest.useRealTimers();
+			}
+		});
 	});
 });

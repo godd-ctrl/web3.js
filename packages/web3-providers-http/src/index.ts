@@ -48,6 +48,39 @@ export default class HttpProvider<
 		return typeof clientUrl === 'string' ? /^http(s)?:\/\//i.test(clientUrl) : false;
 	}
 
+	private getAbortSignal(requestOptions?: RequestInit): {
+		signal?: AbortSignal;
+		cleanup: () => void;
+	} {
+		const timeout = this.httpProviderOptions?.timeout;
+		const signal = requestOptions?.signal;
+
+		if (timeout === undefined || !Number.isFinite(timeout) || timeout < 0) {
+			return {
+				signal: signal ?? undefined,
+				cleanup: () => undefined,
+			};
+		}
+
+		const abortController = new AbortController();
+		const abort = () => abortController.abort();
+		const timeoutId = setTimeout(abort, timeout);
+
+		if (signal?.aborted) {
+			abort();
+		} else {
+			signal?.addEventListener('abort', abort, { once: true });
+		}
+
+		return {
+			signal: abortController.signal,
+			cleanup: () => {
+				clearTimeout(timeoutId);
+				signal?.removeEventListener('abort', abort);
+			},
+		};
+	}
+
 	/* eslint-disable class-methods-use-this */
 	public getStatus(): Web3ProviderStatus {
 		throw new MethodNotImplementedError();
@@ -69,15 +102,22 @@ export default class HttpProvider<
 			...this.httpProviderOptions?.providerOptions,
 			...requestOptions,
 		};
-		const response = await fetch(this.clientUrl, {
-			...providerOptionsCombined,
-			method: 'POST',
-			headers: {
-				...providerOptionsCombined.headers,
-				'Content-Type': 'application/json',
-			},
-			body: JSON.stringify(payload),
-		});
+		const { signal, cleanup } = this.getAbortSignal(providerOptionsCombined);
+		let response: Response;
+		try {
+			response = await fetch(this.clientUrl, {
+				...providerOptionsCombined,
+				method: 'POST',
+				headers: {
+					...providerOptionsCombined.headers,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify(payload),
+				signal,
+			});
+		} finally {
+			cleanup();
+		}
 		if (!response.ok) {
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 			throw new ResponseError(await response.json(), undefined, undefined, response.status);
